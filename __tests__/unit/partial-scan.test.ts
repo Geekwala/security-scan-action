@@ -374,6 +374,51 @@ describe('reports', () => {
   });
 });
 
+describe('a file with parts the API does not read', () => {
+  const unread = (results = [row('ok')]) =>
+    response(results, { unread_parts: ['2 dependencies in <profiles>'] });
+  const TEXT = 'The API does not read some parts of this file: 2 dependencies in <profiles>';
+
+  it('is a partial scan', () => {
+    setActionOutputs(unread(), inputs());
+    expect(outputs()).toMatchObject({
+      'partial-scan': 'true',
+      'safe-packages': '1',
+      'unchecked-packages': '0',
+    });
+  });
+
+  it('fails a gate, unless fail-on-unchecked is false or there is no gate', () => {
+    expect(checkFailureThresholds(unread(), inputs())).toMatchObject({
+      shouldFail: true,
+      reason: `${TEXT} (fail-on-unchecked)`,
+    });
+    for (const off of [{ failOnUnchecked: false }, { severityThreshold: 'none' }]) {
+      expect(checkFailureThresholds(unread(), inputs(off)).shouldFail).toBe(false);
+    }
+  });
+
+  it('is in every report, and none calls the scan clean', async () => {
+    await generateSummary(unread(), 'pom.xml', inputs());
+    const summary = logged(core.summary.addRaw);
+    expect(summary).toContain(TEXT.replace('<', '&lt;').replace('>', '&gt;'));
+    expect(summary).not.toContain('✅');
+
+    generateTableOutput(unread(), inputs());
+    expect(logged(core.info)).toContain(TEXT);
+    expect(logged(core.info)).toContain('found in the checked packages');
+
+    const report = generateJsonReport(unread(), 'pom.xml', 5, inputs());
+    expect(report).toMatchObject({
+      partialScan: true,
+      unreadParts: ['2 dependencies in <profiles>'],
+    });
+    expect(report.summary).not.toHaveProperty('unread_parts');
+
+    expect(describeGaps(findScanGaps([], unread().data!.summary))).toBe(`Partial scan.\n${TEXT}`);
+  });
+});
+
 describe('warning text', () => {
   it('names unchecked packages and missing data, and caps a long list', () => {
     const many = Array.from({ length: 60 }, (_, i) => row(`p${i}`, { check_status: 'unchecked' }));
@@ -421,6 +466,11 @@ describe('a range the API could not resolve', () => {
     ['Packagist', 'dev-main'],
     ['Packagist', '2.x-dev'],
     ['Maven', '[1.0,2.0)'],
+    ['Maven', '[1.5]'],
+    ['Maven', 'LATEST'],
+    ['Maven', 'RELEASE'],
+    ['Maven', '1.+'],
+    ['Maven', '1.${minor}'],
   ])('counts %s %s as unchecked, not safe', (ecosystem, version) => {
     expect(recomputeSummary(scan(ecosystem, version, false))).toMatchObject({
       safe_packages: 0,
@@ -435,9 +485,25 @@ describe('a range the API could not resolve', () => {
     ['Packagist', '1.2.3.4'],
     ['Go', '1.9.1'],
     ['PyPI', '1.0.0-beta'],
+    // Real releases in Maven Central that the API does not call exact
+    ['Maven', 'r09'],
+    ['Maven', 'v3-rev20240123-2.0.0'],
+    ['Maven', '9+181-r4173-1'],
   ])('keeps the exact version %s %s as checked', (ecosystem, version) => {
     expect(recomputeSummary(scan(ecosystem, version, false))).toMatchObject({ safe_packages: 1 });
   });
+
+  // The API looks these names up as written and calls the version exact, so nothing is ever found
+  it.each(['${g}:log4j-core', 'org.apache.spark:spark-core_${scala}', '$(Name)', 'org.a: b'])(
+    'counts the unresolved name %s as unchecked, whatever the API says',
+    name => {
+      const results = markUnresolvedRanges(
+        [row(name, { ecosystem: 'Maven' })],
+        [{ ecosystem: 'Maven', name, version: '1.0.0', is_concrete: true }]
+      );
+      expect(recomputeSummary(results)).toMatchObject({ safe_packages: 0, unchecked_packages: 1 });
+    }
+  );
 
   it('trusts the API when it calls the version exact, or says nothing', () => {
     expect(recomputeSummary(scan('PyPI', '5', true))).toMatchObject({ safe_packages: 1 });

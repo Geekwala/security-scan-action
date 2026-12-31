@@ -1,6 +1,6 @@
 {
   "name": "geekwala-security-scan-action",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "GitHub Action to scan dependencies for vulnerabilities using GeekWala API",
   "main": "dist/index.js",
   "scripts": {

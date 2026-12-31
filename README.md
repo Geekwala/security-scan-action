@@ -65,7 +65,7 @@ The Action needs a GeekWala API token with the `scan:write` ability, which requi
 | `vulnerable-packages` | Number of packages with vulnerabilities | `3` |
 | `safe-packages` | Number of packages checked and found without vulnerabilities | `147` |
 | `unchecked-packages` | Number of packages that could not be checked. Can include packages that are also in `vulnerable-packages` (see [Partial scans](#partial-scans)) | `0` |
-| `partial-scan` | Boolean: a package was not checked, or a finding lacks data a gate needs (an unrated severity does not count) | `false` |
+| `partial-scan` | Boolean: a package was not checked, the API does not read a part of the file, or a finding lacks data a gate needs (an unrated severity does not count) | `false` |
 | `critical-count` | Number of critical severity vulnerabilities | `1` |
 | `high-count` | Number of high severity vulnerabilities | `2` |
 | `medium-count` | Number of medium severity vulnerabilities | `5` |
@@ -78,7 +78,7 @@ The Action needs a GeekWala API token with the `scan:write` ability, which requi
 
 ## Partial scans
 
-A scan is partial when the API could not check some packages, or when a finding lacks data that one of your gates needs: the API could not enrich it (severity, KEV status, or with `only-fixed` the fix version), or a CVE has no EPSS score. Unchecked packages are never counted as safe. An advisory the API enriched but that has no published severity is reported as unknown severity and does not fail a severity gate. A KEV status that the API reports as unknown counts as missing when `fail-on-kev` is on. If the API reports "not exploited" although it could not read the KEV catalog, the Action cannot tell. A partial scan adds a warning to the run, is listed in the job summary, table and JSON report, and sets `partial-scan` to `true`.
+A scan is partial when the API could not check some packages, when the file has parts that the API does not read (see [Maven](#maven) and [SBOM files](#sbom-files)), or when a finding lacks data that one of your gates needs: the API could not enrich it (severity, KEV status, or with `only-fixed` the fix version), or a CVE has no EPSS score. Unchecked packages are never counted as safe. An advisory the API enriched but that has no published severity is reported as unknown severity and does not fail a severity gate. A KEV status that the API reports as unknown counts as missing when `fail-on-kev` is on. If the API reports "not exploited" although it could not read the KEV catalog, the Action cannot tell. A partial scan adds a warning to the run, is listed in the job summary, table and JSON report, and sets `partial-scan` to `true`.
 
 A version that the API could not resolve to one release, such as an open range, also counts as not checked. The vulnerability database can still return findings for it, but they may be wrong or incomplete. These findings are reported and can fail a gate, and the package is then counted as both vulnerable and unchecked.
 
@@ -109,7 +109,9 @@ The API can only check a package when it knows the exact version. It resolves mo
 |------|--------------------------------|
 | `Cargo.toml` | Any version without `=`. Cargo reads `serde = "1.0"` as a range |
 | `requirements.txt` | Any version not pinned with `==`, such as `requests>=2.0` or `django~=4.2` |
-| `*.csproj` | Floating versions and ranges, such as `1.*` or `[1.0,2.0)` |
+| `*.csproj` | Floating versions and ranges, such as `1.*` or `[1.0,2.0)`, and, from v2.1.0, a `$(...)` variable or a space in the package name |
+| `pom.xml` | Version ranges such as `[1.0,2.0)` or `[1.5]`, `LATEST` and `RELEASE`, a `${...}` variable in a `groupId` or `artifactId`, `<modules>`, dependencies in `<profiles>`, a version property that a profile changes or that Maven sets itself, such as `project.version`, and an attribute, a namespace prefix or a repeated list in `<dependencies>` or `<properties>` |
+| `bom.json`, `*.cdx.json` | Components nested inside other components |
 | `package.json` | Git and tarball URLs, `file:`, `link:`, `workspace:`, `catalog:` and `npm:` alias entries, tags such as `next`, ranges for private packages, prerelease ranges with no stable release, and ranges such as `>= 2.1.2 < 3` or `~> 1.2` |
 | `composer.json` | Named branches such as `dev-main`, ranges for packages that are not on Packagist, and ranges such as `^9.0 \| ^10.0` or `>= 2.1.2 < 3` |
 | `composer.lock` | Packages installed from a named branch, such as `dev-main`. This includes `roave/security-advisories` (`dev-latest`) |
@@ -130,7 +132,7 @@ Other projects can fail now and then: when the vulnerability database or a packa
 - `safe-packages` no longer includes packages that could not be checked. They are in the new output `unchecked-packages`. The new output `partial-scan` is described in [Partial scans](#partial-scans), including what it does not cover.
 - Behind a proxy (`HTTPS_PROXY`), the Action now reaches the API through an encrypted tunnel, so the proxy must allow `CONNECT`. With v1, the proxy can read each request, including the API token and the dependency file, and with an `http://` proxy they are sent to it unencrypted. If you used v1 behind a proxy, consider replacing the token.
 - A dependency file whose name has control characters or `##[` in it is refused.
-- The JSON report has new fields: `partialScan`, `uncheckedPackages`, `incompleteFindings`, `warningCount` and `summary.unchecked_packages`.
+- The JSON report has new fields: `partialScan`, `uncheckedPackages`, `incompleteFindings`, `unreadParts`, `warningCount` and `summary.unchecked_packages`.
 - A version that is a URL or a path is replaced with `(URL or path, not shown)` in every output.
 
 ## Using the Action as a gate on pull requests
@@ -141,6 +143,7 @@ The Action reads its files from the branch it scans, so a pull request can chang
 - **Workflow file:** with `on: pull_request`, the workflow also comes from the pull request, which can turn off a gate or remove the step. Protect `.github/workflows`.
 - **Auto-detection:** only one file is scanned. A pull request can add a file that is picked first, such as a harmless `package-lock.json` in a Python project. Set `file-path` to the file you want checked.
 - **Skipped entries:** an entry that the API skips passes the gate (see [Partial scans](#partial-scans)). When you review a pull request, look at new git dependencies and, in `requirements.txt`, at entries with no version, wildcard pins such as `==4.2.*`, `name @ URL` lines, and `-r` or `-e` lines. Files included with `-r` are not scanned.
+- **Maven:** the Action reads one `pom.xml`. Other files can change what Maven uses: `.mvn/maven.config` can replace a version, and a parent POM can add dependencies. To check what the build uses, scan an [SBOM](#sbom-files).
 
 To protect a file, list it in `CODEOWNERS` and turn on required review from code owners in the branch protection settings. `CODEOWNERS` alone only requests a review. Also make the scan job a required status check, because a failed job does not block a merge on its own.
 
@@ -298,10 +301,82 @@ jobs:
 | **Rust** | `Cargo.lock` | `Cargo.toml` |
 | **Ruby** | `Gemfile.lock` | - |
 | **.NET** | `packages.lock.json` | `*.csproj` |
+| **Java (Maven)**, from v2.1.0 | - | `pom.xml` |
 
-Auto-detection picks a `package.json` in the same folder before `packages.lock.json`. In a repository with both, set `file-path` for .NET.
+Auto-detection picks a `package.json` in the same folder before `packages.lock.json`. In a repository with both, set `file-path` for .NET. It picks a `pom.xml` only when the folder has none of the other files.
 
 Auto-detection scans one file per step. Add a step with `file-path` for each other file.
+
+### Maven
+
+From a `pom.xml`, the API reads the `<dependencies>` of the project itself, so indirect dependencies are not checked. Each entry needs a `<version>`, written out or taken from `<properties>` in the same file.
+
+| What the `pom.xml` has | Result |
+|------------------------|--------|
+| A version that comes from a parent POM or a BOM | The step fails with the reason, whatever `fail-on-unchecked` says |
+| No dependencies of its own | The same |
+| `<modules>`, dependencies in `<profiles>`, a version property that a profile changes or that Maven sets itself, such as `project.version`, or an attribute, a namespace prefix or a repeated list in `<dependencies>` or `<properties>` | The scan is [partial](#partial-scans): the rest is checked, and these parts are not |
+| A parent POM that has dependencies | They are not checked, and the Action cannot tell |
+| Build plugins | They are not checked |
+
+If one of these applies, or to include indirect dependencies, scan an SBOM that the workflow builds itself.
+
+The whole file is sent to the API, so keep passwords out of it.
+
+### SBOM files
+
+From v2.1.0, the Action also scans SBOMs in JSON format: CycloneDX (`bom.json`, `*.cdx.json`) and SPDX (`*.spdx.json`). They are never auto-detected, because an SBOM in the repository can describe an older build. Set `file-path`.
+
+This example uses the [CycloneDX Maven plugin](https://github.com/CycloneDX/cyclonedx-maven-plugin), which by default leaves out dependencies with `test` scope. The build runs code from the branch, so it has its own job, without the API token:
+
+```yaml
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      # Remove a committed SBOM, so that the upload fails if the build does not write a new one
+      - run: rm -rf target/bom.json
+      - run: >
+          mvn -B org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom
+          -Dcyclonedx.skipNotDeployed=false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: target/bom.json
+          if-no-files-found: error
+
+  scan:
+    needs: sbom
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbom
+      - uses: geekwala/security-scan-action@v2
+        with:
+          api-token: ${{ secrets.GEEKWALA_API_TOKEN }}
+          file-path: bom.json
+```
+
+Make both jobs required status checks. If `sbom` fails, GitHub skips `scan`, and a skipped job does not block a merge.
+
+If your modules depend on each other, run `package -DskipTests` before the goal in the same command, so that Maven can find them.
+
+An SBOM is only as reliable as the build that writes it: a pull request can change the build so that a package is left out.
+
+The API skips an entry whose package URL (`purl`) is missing, has no version, or is of a type it does not cover, such as operating system packages. The run then shows a warning with the number of messages about the file, but does not fail, unless every entry is skipped. The API does not read CycloneDX components nested inside other components, and then the scan is [partial](#partial-scans). Nested entries whose `purl` it could not check are not reported, and neither are the parts of the project itself, under `metadata`. `cyclonedx-npm` nests components unless you add `--flatten-components`.
+
+The `scan` job above has no checkout, so it does not see an [ignore file](#using-an-ignore-file). If you use one, add `actions/checkout` as its first step, with the `contents: read` permission.
+
+The limits of 512KB and 500 packages apply to SBOMs too.
 
 ## Getting an API Token
 
@@ -320,7 +395,7 @@ Verify your token at https://geekwala.com/developers/api-tokens and ensure it ha
 Ensure your repository contains a supported dependency file, or use the `file-path` input to specify it.
 
 ### File Size Exceeded
-The limits are 512KB and 500 packages per scan. For large lockfiles you can scan the manifest instead, but a manifest such as `package.json`, `composer.json`, `Cargo.toml` or `*.csproj` lists direct dependencies only, so vulnerable indirect dependencies are missed. A manifest with version ranges can also make the scan partial (see [Projects that fail on every run](#projects-that-fail-on-every-run)).
+The limits are 512KB and 500 packages per scan. For large lockfiles you can scan the manifest instead, but a manifest such as `package.json`, `composer.json`, `Cargo.toml`, `pom.xml` or `*.csproj` lists direct dependencies only, so vulnerable indirect dependencies are missed. A manifest with version ranges can also make the scan partial (see [Projects that fail on every run](#projects-that-fail-on-every-run)).
 
 ### Rate Limit Exceeded
 The API accepts 30 scan requests per minute on Pro or a Pro trial. If you hit the limit, wait for the time given in the response, space out parallel jobs, or run the Action conditionally (`if: github.event_name == 'pull_request'`).

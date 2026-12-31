@@ -2,7 +2,7 @@
  * Summary recomputation utilities
  */
 
-import { ScanResult, ScanSummary } from '../api/types';
+import { PackageCounts, ScanResult, ScanSummary } from '../api/types';
 
 /**
  * Whether the API says it could not look this package up. A status this version does not
@@ -19,10 +19,7 @@ export function isUnchecked(result: ScanResult): boolean {
  * and "safe" only if it was also checked. A package can be both vulnerable and unchecked, when
  * findings came back for a version range. The API's own unchecked count wins when it is higher.
  */
-export function recomputeSummary(
-  results: ScanResult[],
-  reported?: ScanSummary
-): Required<ScanSummary> {
+export function recomputeSummary(results: ScanResult[], reported?: ScanSummary): PackageCounts {
   const totalPackages = results.length;
   let vulnerablePackages = 0;
   let onlyUnchecked = 0;

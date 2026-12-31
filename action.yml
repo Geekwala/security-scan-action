@@ -29,7 +29,7 @@ inputs:
     required: false
     default: 'false'
   fail-on-unchecked:
-    description: 'Fail if packages could not be checked, or a finding lacks data a gate needs (an unrated severity does not count). Applies only when a severity, KEV or EPSS gate is on'
+    description: 'Fail if packages could not be checked, the API does not read a part of the file, or a finding lacks data a gate needs (an unrated severity does not count). Applies only when a severity, KEV or EPSS gate is on'
     required: false
     default: 'true'
   epss-threshold:
@@ -76,7 +76,7 @@ outputs:
   unchecked-packages:
     description: 'Number of packages that could not be checked (never counted as safe; can also be counted as vulnerable)'
   partial-scan:
-    description: 'true if any package was not checked, or a finding lacks data a gate needs (an unrated severity does not count)'
+    description: 'true if any package was not checked, the API does not read a part of the file, or a finding lacks data a gate needs (an unrated severity does not count)'
   critical-count:
     description: 'Number of critical severity vulnerabilities'
   high-count:

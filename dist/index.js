@@ -41476,7 +41476,8 @@ async function detectDependencyFile(workspaceDir = '.') {
     }
     if (foundFiles.length === 0) {
         throw new FileNotFoundError(`No supported dependency files found in ${workspaceDir}. ` +
-            `Supported files: ${(0, file_patterns_1.getSupportedFileNames)().join(', ')}`);
+            `Supported files: ${(0, file_patterns_1.getSupportedFileNames)().join(', ')}. ` +
+            `To scan an SBOM (${file_patterns_1.SBOM_FILES.join(', ')}), set file-path.`);
     }
     // Sort by priority and return the highest priority file
     foundFiles.sort((a, b) => a.priority - b.priority);
@@ -41500,7 +41501,7 @@ async function validateFile(filePath) {
     assertPrintablePath(filePath);
     const fileName = path.basename(filePath);
     if (!(0, file_patterns_1.isFileSupported)(fileName)) {
-        throw new FileNotFoundError(`Unsupported file: ${fileName}. Supported files: ${(0, file_patterns_1.getSupportedFileNames)().join(', ')}`);
+        throw new FileNotFoundError(`Unsupported file: ${fileName}. Supported files: ${[...(0, file_patterns_1.getSupportedFileNames)(), ...file_patterns_1.SBOM_FILES].join(', ')}`);
     }
     try {
         await fs.access(filePath, fs.constants.R_OK);
@@ -41539,7 +41540,7 @@ async function readFile(filePath, maxSizeBytes = 512 * 1024) {
  * Supported dependency file patterns and detection rules
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.SUPPORTED_FILES = void 0;
+exports.SBOM_FILES = exports.SUPPORTED_FILES = void 0;
 exports.isFileSupported = isFileSupported;
 exports.getFilePriority = getFilePriority;
 exports.getSupportedFileNames = getSupportedFileNames;
@@ -41569,20 +41570,21 @@ exports.SUPPORTED_FILES = [
     { name: 'Gemfile.lock', priority: 9, isLockfile: true, ecosystem: 'RubyGems' },
     // .NET ecosystem
     { name: 'packages.lock.json', priority: 15, isLockfile: true, ecosystem: 'NuGet' },
+    // Java ecosystem. Last (after .csproj), so that a repository keeps the file it scans today
+    { name: 'pom.xml', priority: 17, isLockfile: false, ecosystem: 'Maven' },
 ];
 /**
- * Check if a file is supported
+ * SBOM files. Scanned only when file-path names one: an SBOM is a build product, so one that
+ * auto-detection came across could describe an older build.
+ */
+exports.SBOM_FILES = ['bom.json', '*.cdx.json', '*.spdx.json'];
+/**
+ * Check if a file is supported. The API ignores case in .csproj and SBOM names, and in no other.
  */
 function isFileSupported(fileName) {
-    // Exact match
-    if (exports.SUPPORTED_FILES.some(f => f.name === fileName)) {
-        return true;
-    }
-    // .csproj pattern match
-    if (fileName.endsWith('.csproj')) {
-        return true;
-    }
-    return false;
+    const name = fileName.toLowerCase();
+    return (exports.SUPPORTED_FILES.some(f => f.name === fileName) ||
+        ['*.csproj', ...exports.SBOM_FILES].some(p => p.startsWith('*') ? name.endsWith(p.slice(1)) : name === p));
 }
 /**
  * Get file priority (lower = higher priority)
@@ -41599,13 +41601,246 @@ function getFilePriority(fileName) {
     return 999; // Unknown files last
 }
 /**
- * Get supported file names in priority order
+ * Get the file names that auto-detection looks for, in priority order
  */
 function getSupportedFileNames() {
     return [...exports.SUPPORTED_FILES]
         .sort((a, b) => a.priority - b.priority)
         .map(f => f.name)
         .concat('*.csproj'); // Add wildcard pattern at end
+}
+
+
+/***/ }),
+
+/***/ 160:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+/**
+ * Parts of a dependency file that the API does not read. It says nothing about them, so without
+ * this check a scan of the rest would pass as a complete one.
+ *
+ * This runs on files that the API accepted. A file that this code cannot follow from start to end
+ * is therefore one that the two read differently, and it is reported, never taken as complete.
+ */
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.findUnreadParts = findUnreadParts;
+const path = __importStar(__nccwpck_require__(6928));
+function findUnreadParts(filePath, content) {
+    const name = path.basename(filePath).toLowerCase();
+    if (name === 'pom.xml')
+        return unreadInPom(content);
+    if (name === 'bom.json' || name.endsWith('.cdx.json'))
+        return unreadInCycloneDx(content);
+    return [];
+}
+const NOT_UNDERSTOOD = 'content that this action could not follow, so it may hold more packages';
+function counted(count, one, many) {
+    return count === 0 ? [] : [`${count} ${count === 1 ? one : many}`];
+}
+/**
+ * One comment, CDATA section, processing instruction, tag or run of text at a time. XML allows more
+ * characters in a name, such as invisible ones. A tag with one matches nothing here, so the file
+ * counts as not understood.
+ */
+const XML_TOKEN = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([\p{L}_][\p{L}\p{M}\p{N}_.:-]*)(?=[ \t\r\n/>])((?:[^<>"']|"[^"<]*"|'[^'<]*')*)>|([^<]+)/gu;
+/** Encodings in which the markup reads the same as in UTF-8, which is how this action reads it */
+const PLAIN_ENCODING = /^(utf-?8|(us-)?ascii|latin1|iso-8859-\d+|(windows-|cp)125\d)$/i;
+const PROPERTY_REFERENCE = /\$\{([^${}]+)\}/g;
+/**
+ * Maven gives these its own value, whatever <properties> says, and the API takes that one. Tested
+ * with Maven 3.9.16. It takes other names, such as project.jackson.version, from <properties>.
+ */
+const SET_BY_MAVEN = new RegExp('^((project|pom)\\.(modelVersion|parent|groupId|artifactId|version|packaging|name|description|url|' +
+    'inceptionYear|organization|licenses|developers|contributors|mailingLists|prerequisites|modules|' +
+    'scm|issueManagement|ciManagement|distributionManagement|properties|dependencyManagement|' +
+    'dependencies|repositories|pluginRepositories|build|reporting|profiles|id|pomFile|' +
+    'projectDirectory|modelEncoding|childProjectUrlInheritAppendPath|basedir|baseUri)(?![\\w-])|basedir$|(maven\\.)?build\\.timestamp$)');
+/** Maven finds project.Version too: it does not mind a capital first letter */
+function isSetByMaven(property) {
+    return SET_BY_MAVEN.test(property.replace(/^(project|pom)\.[A-Z]/, start => start.toLowerCase()));
+}
+/** ${ can be written as &#36;{ */
+function decodeCharacters(text) {
+    return text.replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (_match, hex, decimal) => {
+        const code = hex ? parseInt(hex, 16) : Number(decimal);
+        return code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    });
+}
+/**
+ * The API reads the first <dependencies> and <properties> of the project itself. Maven and the API
+ * differ on what is unusual there: Maven ignores namespaces, for example. So everything but plain
+ * elements is reported, and not judged.
+ */
+function unreadInPom(content) {
+    const [declaration] = /<\?xml[^>]*>/.exec(content) ?? [''];
+    const encoding = /encoding\s*=\s*["']([^"']*)/i.exec(declaration);
+    if (encoding && !PLAIN_ENCODING.test(encoding[1]))
+        return [NOT_UNDERSTOOD];
+    const open = [];
+    const properties = new Map();
+    const profileProperties = new Set();
+    const sections = new Set();
+    let versions = '';
+    let modules = 0;
+    let profileDependencies = 0;
+    let unusual = 0;
+    let followed = 0;
+    let hasProject = false;
+    for (const token of content.matchAll(XML_TOKEN)) {
+        const [all, cdata, slash, name, attributes = '', text] = token;
+        followed += all.length;
+        if (name === undefined) {
+            const value = cdata ?? decodeCharacters(text ?? '');
+            const [root, section, item] = open;
+            if (open.join('/') === 'project/dependencies/dependency/version') {
+                versions += value;
+            }
+            else if (root === 'project' && section === 'properties' && item) {
+                properties.set(item, (properties.get(item) ?? '') + value);
+            }
+            continue;
+        }
+        if (slash) {
+            open.pop();
+            continue;
+        }
+        open.push(name);
+        if (open[0] !== 'project')
+            return [NOT_UNDERSTOOD];
+        hasProject = true;
+        const at = open.join('/');
+        if (/^project\/(profiles\/profile\/)?(modules\/module|subprojects\/subproject)$/.test(at)) {
+            modules++;
+        }
+        else if (at === 'project/profiles/profile/dependencies/dependency') {
+            profileDependencies++;
+        }
+        else if (/^project\/profiles\/profile\/properties\/[^/]+$/.test(at)) {
+            profileProperties.add(name);
+        }
+        if (open.length > 1 && ['dependencies', 'properties'].includes(open[1])) {
+            if (open.length === 2 && sections.has(name))
+                unusual++;
+            sections.add(open[1]);
+            if (name.includes(':') || /[^ \t\r\n/]/.test(attributes))
+                unusual++;
+        }
+        else if (open.length === 2 && name.includes(':')) {
+            unusual++;
+        }
+        if (attributes.endsWith('/'))
+            open.pop();
+    }
+    if (!hasProject || followed !== content.length || open.length > 0)
+        return [NOT_UNDERSTOOD];
+    // A property matters only when a version that the API resolved depends on it
+    const used = new Set();
+    const pending = [versions];
+    while (pending.length > 0) {
+        for (const [, property] of pending.pop().matchAll(PROPERTY_REFERENCE)) {
+            if (used.has(property))
+                continue;
+            used.add(property);
+            pending.push(properties.get(property) ?? '');
+        }
+    }
+    // In another encoding than UTF-8, Maven and the API see other letters here than this action
+    if ([...used].some(property => /[^ -~]/.test(property)))
+        return [NOT_UNDERSTOOD];
+    const changeable = [...used].filter(property => profileProperties.has(property) || isSetByMaven(property));
+    return [
+        ...counted(modules, 'module with its own pom.xml', 'modules, each with its own pom.xml'),
+        ...counted(profileDependencies, 'dependency in <profiles>', 'dependencies in <profiles>'),
+        ...counted(changeable.length, 'version property that a profile or Maven itself changes', 'version properties that a profile or Maven itself changes'),
+        ...counted(unusual, 'attribute, prefix or repeated list that the API and Maven read differently', 'attributes, prefixes or repeated lists that the API and Maven read differently'),
+    ];
+}
+/** The API also reads a list that is written as an object */
+function componentsOf(parent) {
+    const { components } = parent ?? {};
+    return components && typeof components === 'object'
+        ? Object.values(components).filter(component => component && typeof component === 'object')
+        : [];
+}
+/** The purl types that the API can check, from PackageUrlBuilder of the GeekWala app */
+const PURL_TYPES = ['npm', 'pypi', 'maven', 'composer', 'golang', 'cargo', 'gem', 'nuget'];
+/**
+ * What the API goes by, as it is written: two components with the same key are looked up as the
+ * same package. Undefined when the API cannot check the purl.
+ */
+function packageKey({ purl, version }) {
+    if (typeof purl !== 'string' || !purl.startsWith('pkg:'))
+        return undefined;
+    const [name] = purl.split(/[?#]/);
+    const slash = name.indexOf('/');
+    const at = name.lastIndexOf('@');
+    const checkable = PURL_TYPES.includes(name.slice(4, slash).toLowerCase()) &&
+        at > slash + 1 &&
+        at < name.length - 1;
+    return checkable ? JSON.stringify([name, version]) : undefined;
+}
+/** The API reads the top-level components, not the ones nested inside them */
+function unreadInCycloneDx(content) {
+    let bom;
+    try {
+        // The API ignores a byte order mark and other invisible characters around the document
+        bom = JSON.parse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1));
+    }
+    catch {
+        return [NOT_UNDERSTOOD];
+    }
+    const topLevel = componentsOf(bom);
+    // The API skips a component without a name
+    const named = topLevel.filter(({ name }) => typeof name === 'string' && /[^\s\0]/.test(name));
+    const read = new Set(named.map(packageKey));
+    // The parts of the project itself are not dependencies, but what is inside them can be
+    const pending = [...topLevel, ...componentsOf(bom.metadata?.component)];
+    let unread = 0;
+    while (pending.length > 0) {
+        for (const nested of componentsOf(pending.pop())) {
+            const key = packageKey(nested);
+            if (key && !read.has(key))
+                unread++;
+            pending.push(nested);
+        }
+    }
+    return counted(unread, 'component nested inside another component', 'components nested inside other components');
 }
 
 
@@ -41807,6 +42042,7 @@ const fs = __importStar(__nccwpck_require__(1943));
 const path = __importStar(__nccwpck_require__(6928));
 const input_validator_1 = __nccwpck_require__(2684);
 const file_detector_1 = __nccwpck_require__(3761);
+const unread_parts_1 = __nccwpck_require__(160);
 const client_1 = __nccwpck_require__(7085);
 const error_handler_1 = __nccwpck_require__(1694);
 const output_manager_1 = __nccwpck_require__(2406);
@@ -41839,7 +42075,8 @@ async function run() {
             core.info(`Detected file: ${filePath}`);
         }
         const workspace = process.env.GITHUB_WORKSPACE || '.';
-        const fileName = path.relative(workspace, filePath);
+        // The API looks for the file name after the last forward slash, also for a file from Windows
+        const fileName = path.relative(workspace, filePath).split(path.sep).join('/');
         // Step 3: Read file content
         core.info(`Reading file: ${fileName}`);
         const content = await (0, file_detector_1.readFile)(filePath);
@@ -41878,6 +42115,7 @@ async function run() {
         }
         // Ranges are matched on the version as written, so URL versions are hidden only afterwards
         response.data.results = (0, coverage_1.redactResults)((0, coverage_1.markUnresolvedRanges)(response.data.results, response.data.dependencies));
+        response.data.summary.unread_parts = (0, unread_parts_1.findUnreadParts)(fileName, content);
         // Step 7: Set action outputs
         (0, output_manager_1.setActionOutputs)(response, inputs);
         const warningCount = (0, coverage_1.countWarnings)(response.data.warnings);
@@ -42010,6 +42248,7 @@ function generateJsonReport(response, fileName, scanDurationMs, inputs) {
             reason: r.error,
         })),
         incompleteFindings: gaps.incompleteFindings,
+        unreadParts: gaps.unreadParts,
         warningCount: (0, coverage_1.countWarnings)(response.data?.warnings),
         vulnerabilities,
         ignoredCount,
@@ -42141,12 +42380,15 @@ function checkFailureThresholds(response, inputs) {
     }
     // A gate that could not be evaluated must not read as passed. Warn-only runs have no gate.
     if (inputs.failOnUnchecked && (0, coverage_1.hasGate)(inputs)) {
-        const { uncheckedCount, incompleteFindings } = (0, coverage_1.findScanGaps)(results, response.data.summary, inputs);
+        const { uncheckedCount, incompleteFindings, unreadParts } = (0, coverage_1.findScanGaps)(results, response.data.summary, inputs);
         if (uncheckedCount > 0) {
             reasons.push(`${uncheckedCount} ${(0, format_1.pluralizePackages)(uncheckedCount)} could not be checked (fail-on-unchecked)`);
         }
         if (incompleteFindings.length > 0) {
             reasons.push(`${incompleteFindings.length} ${(0, format_1.pluralizeVulnerabilities)(incompleteFindings.length)} missing data a gate needs (fail-on-unchecked)`);
+        }
+        if (unreadParts.length > 0) {
+            reasons.push(`${(0, coverage_1.describeUnread)(unreadParts)} (fail-on-unchecked)`);
         }
     }
     if (reasons.length > 0) {
@@ -42255,6 +42497,9 @@ async function generateSummary(response, fileName, inputs) {
             core.summary.addRaw('Findings missing data a gate needs:').addBreak();
             findings.forEach(line => core.summary.addRaw(`- ${escapeHtml(line)}`).addBreak());
         }
+        if (gaps.unreadParts.length > 0) {
+            core.summary.addRaw(escapeHtml((0, coverage_1.describeUnread)(gaps.unreadParts))).addBreak();
+        }
         core.summary.addBreak();
     }
     const warningCount = (0, coverage_1.countWarnings)(response.data.warnings);
@@ -42332,7 +42577,7 @@ async function generateSummary(response, fileName, inputs) {
     }
     else {
         core.summary
-            .addRaw(gaps.uncheckedCount > 0
+            .addRaw((0, coverage_1.isPartial)(gaps)
             ? 'No vulnerabilities detected in the packages that were checked.'
             : '✅ No vulnerabilities detected in scanned packages.')
             .addBreak();
@@ -42471,7 +42716,7 @@ function generateTableOutput(response, inputs) {
     }
     const gaps = (0, coverage_1.findScanGaps)(response.data.results, response.data.summary, inputs);
     if (allVulns.length === 0) {
-        core.info(gaps.uncheckedCount > 0
+        core.info((0, coverage_1.isPartial)(gaps)
             ? 'No active vulnerabilities found in the checked packages.'
             : 'No active vulnerabilities found.');
         printGaps(gaps);
@@ -42543,6 +42788,9 @@ function printGaps(gaps) {
     if (findings.length > 0) {
         core.info(`Missing data (${findings.length}):`);
         findings.forEach(line => core.info(`  - ${line}`));
+    }
+    if (gaps.unreadParts.length > 0) {
+        core.info((0, coverage_1.describeUnread)(gaps.unreadParts));
     }
     core.info('');
 }
@@ -42762,6 +43010,7 @@ exports.isPartial = isPartial;
 exports.gapLines = gapLines;
 exports.countWarnings = countWarnings;
 exports.describeWarnings = describeWarnings;
+exports.describeUnread = describeUnread;
 exports.describeGaps = describeGaps;
 const severity_1 = __nccwpck_require__(5278);
 const summary_1 = __nccwpck_require__(8633);
@@ -42775,10 +43024,18 @@ const MAX_LISTED = 50;
 function isExactVersion(ecosystem, version) {
     if (version.length > 100)
         return false;
+    // Maven takes any text without range signs as one release: r09, v3-rev20240123-2.0.0. Real
+    // ones have a digit, which LATEST and RELEASE do not.
+    if (ecosystem === 'Maven')
+        return /^[0-9A-Za-z][\w.+-]*(?<!\+)$/.test(version) && /\d/.test(version);
     // npm reads 1 or 1.2 as a range; elsewhere two parts can be a released version
     const moreParts = ecosystem === 'npm' ? 2 : 1;
     const release = new RegExp(`^[vV]?\\d+(\\.\\d+){${moreParts},}([-+._]?[0-9A-Za-z][0-9A-Za-z._+-]*)?$`);
     return release.test(version) && !/(^|\.)[xX](?=[.+-]|$)/.test(version);
+}
+/** A variable that was not filled in, or a space: no registry has a package with such a name */
+function isUnresolvedName(name) {
+    return /\$[{(]|\s/.test(name);
 }
 /**
  * The API looks up a range it could not resolve as written. The database then answers nothing,
@@ -42792,13 +43049,18 @@ function markUnresolvedRanges(results, dependencies = []) {
         !isExactVersion(d.ecosystem, d.version) &&
         !isPlatformRequirement(d))
         .map(d => key(d.ecosystem, d.name, d.version)));
-    return results.map(r => ranges.has(key(r.ecosystem, r.package, r.version)) && !(0, summary_1.isUnchecked)(r)
-        ? {
-            ...r,
-            check_status: 'unchecked',
-            error: 'Version could not be resolved to one release, so findings may be wrong or missing',
+    return results.map(r => {
+        if ((0, summary_1.isUnchecked)(r))
+            return r;
+        let error;
+        if (isUnresolvedName(r.package)) {
+            error = 'The name has a variable that was not filled in, or a space';
         }
-        : r);
+        else if (ranges.has(key(r.ecosystem, r.package, r.version))) {
+            error = 'Version could not be resolved to one release, so findings may be wrong or missing';
+        }
+        return error ? { ...r, check_status: 'unchecked', error } : r;
+    });
 }
 /** Composer packages are vendor/name; names such as composer-runtime-api are Composer itself */
 function isPlatformRequirement(dependency) {
@@ -42886,10 +43148,11 @@ function findScanGaps(results, reported, inputs) {
         uncheckedCount: (0, summary_1.recomputeSummary)(results, reported).unchecked_packages,
         uncheckedPackages: results.filter(summary_1.isUnchecked),
         incompleteFindings,
+        unreadParts: reported?.unread_parts ?? [],
     };
 }
 function isPartial(gaps) {
-    return gaps.uncheckedCount > 0 || gaps.incompleteFindings.length > 0;
+    return (gaps.uncheckedCount > 0 || gaps.incompleteFindings.length > 0 || gaps.unreadParts.length > 0);
 }
 function capped(lines) {
     if (lines.length <= MAX_LISTED)
@@ -42921,6 +43184,9 @@ function countWarnings(warnings) {
 function describeWarnings(count) {
     return `The API returned ${count} warning${count === 1 ? '' : 's'} about this file, for example about lines it could not read. Anything it skipped is not in these results.`;
 }
+function describeUnread(parts) {
+    return `The API does not read some parts of this file: ${parts.join('; ')}`;
+}
 /** Text for the warning annotation */
 function describeGaps(gaps) {
     const parts = [];
@@ -42930,6 +43196,9 @@ function describeGaps(gaps) {
     }
     if (findings.length > 0) {
         parts.push(`${gaps.incompleteFindings.length} ${(0, format_1.pluralizeVulnerabilities)(gaps.incompleteFindings.length)} missing data: ${findings.join('; ')}`);
+    }
+    if (gaps.unreadParts.length > 0) {
+        parts.push(describeUnread(gaps.unreadParts));
     }
     return ['Partial scan.', ...parts].join('\n');
 }
@@ -52282,7 +52551,7 @@ module.exports = /*#__PURE__*/JSON.parse('{"application/1d-interleaved-parityfec
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"geekwala-security-scan-action","version":"2.0.0","description":"GitHub Action to scan dependencies for vulnerabilities using GeekWala API","main":"dist/index.js","scripts":{"build":"ncc build src/main.ts -o dist --source-map --license licenses.txt","test":"jest","test:watch":"jest --watch","lint":"eslint \'src/**/*.ts\'","format":"prettier --write \'src/**/*.ts\'","format:check":"prettier --check \'src/**/*.ts\'","typecheck":"tsc --noEmit"},"keywords":["github-action","security","vulnerability-scanning","dependencies","geekwala"],"author":"GeekWala","license":"MIT","dependencies":{"@actions/core":"^2.0.0","axios":"^1.6.5","js-yaml":"^4.1.1"},"devDependencies":{"@eslint/js":"^9.0.0","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/node":"^25.2.3","@typescript-eslint/eslint-plugin":"^8.56.0","@typescript-eslint/parser":"^8.56.0","@vercel/ncc":"^0.38.1","eslint":"^10.0.0","eslint-plugin-jest":"^29.15.0","globals":"^15.0.0","jest":"^30.2.0","nock":"^14.0.11","prettier":"^3.2.4","ts-jest":"^29.1.1","typescript":"^5.3.3"},"engines":{"node":">=20.0.0"}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"geekwala-security-scan-action","version":"2.1.0","description":"GitHub Action to scan dependencies for vulnerabilities using GeekWala API","main":"dist/index.js","scripts":{"build":"ncc build src/main.ts -o dist --source-map --license licenses.txt","test":"jest","test:watch":"jest --watch","lint":"eslint \'src/**/*.ts\'","format":"prettier --write \'src/**/*.ts\'","format:check":"prettier --check \'src/**/*.ts\'","typecheck":"tsc --noEmit"},"keywords":["github-action","security","vulnerability-scanning","dependencies","geekwala"],"author":"GeekWala","license":"MIT","dependencies":{"@actions/core":"^2.0.0","axios":"^1.6.5","js-yaml":"^4.1.1"},"devDependencies":{"@eslint/js":"^9.0.0","@types/jest":"^30.0.0","@types/js-yaml":"^4.0.9","@types/node":"^25.2.3","@typescript-eslint/eslint-plugin":"^8.56.0","@typescript-eslint/parser":"^8.56.0","@vercel/ncc":"^0.38.1","eslint":"^10.0.0","eslint-plugin-jest":"^29.15.0","globals":"^15.0.0","jest":"^30.2.0","nock":"^14.0.11","prettier":"^3.2.4","ts-jest":"^29.1.1","typescript":"^5.3.3"},"engines":{"node":">=20.0.0"}}');
 
 /***/ })
 

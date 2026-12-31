@@ -43,6 +43,54 @@ describe('File Detection', () => {
       expect(isFileSupported('README.md')).toBe(false);
       expect(isFileSupported('unknown.txt')).toBe(false);
     });
+
+    // Copied on 2026-12-30 from `supported_files` in config/vulnerability-scan.php of the GeekWala
+    // app. When the API gains a file type, add it here and in file-patterns.ts.
+    it.each([
+      'package.json',
+      'package-lock.json',
+      'yarn.lock',
+      'pnpm-lock.yaml',
+      'requirements.txt',
+      'Pipfile.lock',
+      'poetry.lock',
+      'pom.xml',
+      'composer.json',
+      'composer.lock',
+      'go.mod',
+      'go.sum',
+      'Cargo.toml',
+      'Cargo.lock',
+      'Gemfile.lock',
+      'packages.lock.json',
+      'App.csproj',
+      'bom.json',
+      'app.cdx.json',
+      'app.spdx.json',
+    ])('accepts %s, as the API does', name => {
+      expect(isFileSupported(name)).toBe(true);
+    });
+
+    // The API ignores case for these and for no other name
+    it.each(['App.CSPROJ', 'BOM.json', 'app.CDX.json', 'app.SPDX.JSON'])(
+      'accepts %s in any case, as the API does',
+      name => {
+        expect(isFileSupported(name)).toBe(true);
+      }
+    );
+
+    it.each([
+      'POM.xml',
+      'effective-pom.xml',
+      'build.gradle',
+      'bom.xml',
+      'my-bom.json',
+      'cdx.json',
+      'spdx.json',
+      'app.spdx',
+    ])('refuses %s, as the API does', name => {
+      expect(isFileSupported(name)).toBe(false);
+    });
   });
 
   describe('getFilePriority', () => {

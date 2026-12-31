@@ -12,7 +12,12 @@ export interface FilePattern {
  */
 export declare const SUPPORTED_FILES: FilePattern[];
 /**
- * Check if a file is supported
+ * SBOM files. Scanned only when file-path names one: an SBOM is a build product, so one that
+ * auto-detection came across could describe an older build.
+ */
+export declare const SBOM_FILES: string[];
+/**
+ * Check if a file is supported. The API ignores case in .csproj and SBOM names, and in no other.
  */
 export declare function isFileSupported(fileName: string): boolean;
 /**
@@ -20,7 +25,7 @@ export declare function isFileSupported(fileName: string): boolean;
  */
 export declare function getFilePriority(fileName: string): number;
 /**
- * Get supported file names in priority order
+ * Get the file names that auto-detection looks for, in priority order
  */
 export declare function getSupportedFileNames(): string[];
 //# sourceMappingURL=file-patterns.d.ts.map

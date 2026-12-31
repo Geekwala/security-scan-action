@@ -8,6 +8,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { validateInputs } from './validators/input-validator';
 import { detectDependencyFile, validateFile, readFile } from './detector/file-detector';
+import { findUnreadParts } from './detector/unread-parts';
 import { GeekWalaClient } from './api/client';
 import { handleError } from './utils/error-handler';
 import { setActionOutputs, checkFailureThresholds } from './reporter/output-manager';
@@ -51,7 +52,8 @@ async function run(): Promise<void> {
     }
 
     const workspace = process.env.GITHUB_WORKSPACE || '.';
-    const fileName = path.relative(workspace, filePath);
+    // The API looks for the file name after the last forward slash, also for a file from Windows
+    const fileName = path.relative(workspace, filePath).split(path.sep).join('/');
 
     // Step 3: Read file content
     core.info(`Reading file: ${fileName}`);
@@ -102,6 +104,8 @@ async function run(): Promise<void> {
     response.data.results = redactResults(
       markUnresolvedRanges(response.data.results, response.data.dependencies)
     );
+
+    response.data.summary.unread_parts = findUnreadParts(fileName, content);
 
     // Step 7: Set action outputs
     setActionOutputs(response, inputs);

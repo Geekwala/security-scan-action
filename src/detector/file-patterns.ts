@@ -41,23 +41,28 @@ export const SUPPORTED_FILES: FilePattern[] = [
 
   // .NET ecosystem
   { name: 'packages.lock.json', priority: 15, isLockfile: true, ecosystem: 'NuGet' },
+
+  // Java ecosystem. Last (after .csproj), so that a repository keeps the file it scans today
+  { name: 'pom.xml', priority: 17, isLockfile: false, ecosystem: 'Maven' },
 ];
 
 /**
- * Check if a file is supported
+ * SBOM files. Scanned only when file-path names one: an SBOM is a build product, so one that
+ * auto-detection came across could describe an older build.
+ */
+export const SBOM_FILES = ['bom.json', '*.cdx.json', '*.spdx.json'];
+
+/**
+ * Check if a file is supported. The API ignores case in .csproj and SBOM names, and in no other.
  */
 export function isFileSupported(fileName: string): boolean {
-  // Exact match
-  if (SUPPORTED_FILES.some(f => f.name === fileName)) {
-    return true;
-  }
-
-  // .csproj pattern match
-  if (fileName.endsWith('.csproj')) {
-    return true;
-  }
-
-  return false;
+  const name = fileName.toLowerCase();
+  return (
+    SUPPORTED_FILES.some(f => f.name === fileName) ||
+    ['*.csproj', ...SBOM_FILES].some(p =>
+      p.startsWith('*') ? name.endsWith(p.slice(1)) : name === p
+    )
+  );
 }
 
 /**
@@ -78,7 +83,7 @@ export function getFilePriority(fileName: string): number {
 }
 
 /**
- * Get supported file names in priority order
+ * Get the file names that auto-detection looks for, in priority order
  */
 export function getSupportedFileNames(): string[] {
   return [...SUPPORTED_FILES]

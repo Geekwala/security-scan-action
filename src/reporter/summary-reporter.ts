@@ -8,6 +8,7 @@ import {
   findScanGaps,
   isPartial,
   gapLines,
+  describeUnread,
   countWarnings,
   describeWarnings,
 } from '../utils/coverage';
@@ -71,6 +72,9 @@ export async function generateSummary(
     if (findings.length > 0) {
       core.summary.addRaw('Findings missing data a gate needs:').addBreak();
       findings.forEach(line => core.summary.addRaw(`- ${escapeHtml(line)}`).addBreak());
+    }
+    if (gaps.unreadParts.length > 0) {
+      core.summary.addRaw(escapeHtml(describeUnread(gaps.unreadParts))).addBreak();
     }
     core.summary.addBreak();
   }
@@ -172,7 +176,7 @@ export async function generateSummary(
   } else {
     core.summary
       .addRaw(
-        gaps.uncheckedCount > 0
+        isPartial(gaps)
           ? 'No vulnerabilities detected in the packages that were checked.'
           : '✅ No vulnerabilities detected in scanned packages.'
       )

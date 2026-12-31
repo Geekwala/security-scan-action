@@ -4,7 +4,7 @@
 
 import * as core from '@actions/core';
 import { ActionInputs, ApiResponse, Vulnerability } from '../api/types';
-import { findScanGaps, isPartial, gapLines, ScanGaps } from '../utils/coverage';
+import { describeUnread, findScanGaps, isPartial, gapLines, ScanGaps } from '../utils/coverage';
 import { getVulnerabilitySeverity } from '../utils/severity';
 import { logSafe } from '../utils/format';
 
@@ -63,7 +63,7 @@ export function generateTableOutput(response: ApiResponse, inputs?: ActionInputs
 
   if (allVulns.length === 0) {
     core.info(
-      gaps.uncheckedCount > 0
+      isPartial(gaps)
         ? 'No active vulnerabilities found in the checked packages.'
         : 'No active vulnerabilities found.'
     );
@@ -149,6 +149,9 @@ function printGaps(gaps: ScanGaps): void {
   if (findings.length > 0) {
     core.info(`Missing data (${findings.length}):`);
     findings.forEach(line => core.info(`  - ${line}`));
+  }
+  if (gaps.unreadParts.length > 0) {
+    core.info(describeUnread(gaps.unreadParts));
   }
   core.info('');
 }

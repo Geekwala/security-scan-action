@@ -28,6 +28,8 @@ export interface ScanGaps {
   uncheckedPackages: ScanResult[];
   /** Active findings lacking data that an enabled gate needs */
   incompleteFindings: IncompleteFinding[];
+  /** What the API does not read in the scanned file */
+  unreadParts: string[];
 }
 
 /**
@@ -36,12 +38,21 @@ export interface ScanGaps {
  */
 function isExactVersion(ecosystem: string, version: string): boolean {
   if (version.length > 100) return false;
+  // Maven takes any text without range signs as one release: r09, v3-rev20240123-2.0.0. Real
+  // ones have a digit, which LATEST and RELEASE do not.
+  if (ecosystem === 'Maven')
+    return /^[0-9A-Za-z][\w.+-]*(?<!\+)$/.test(version) && /\d/.test(version);
   // npm reads 1 or 1.2 as a range; elsewhere two parts can be a released version
   const moreParts = ecosystem === 'npm' ? 2 : 1;
   const release = new RegExp(
     `^[vV]?\\d+(\\.\\d+){${moreParts},}([-+._]?[0-9A-Za-z][0-9A-Za-z._+-]*)?$`
   );
   return release.test(version) && !/(^|\.)[xX](?=[.+-]|$)/.test(version);
+}
+
+/** A variable that was not filled in, or a space: no registry has a package with such a name */
+function isUnresolvedName(name: string): boolean {
+  return /\$[{(]|\s/.test(name);
 }
 
 /**
@@ -66,16 +77,16 @@ export function markUnresolvedRanges(
       .map(d => key(d.ecosystem, d.name, d.version))
   );
 
-  return results.map(r =>
-    ranges.has(key(r.ecosystem, r.package, r.version)) && !isUnchecked(r)
-      ? {
-          ...r,
-          check_status: 'unchecked' as const,
-          error:
-            'Version could not be resolved to one release, so findings may be wrong or missing',
-        }
-      : r
-  );
+  return results.map(r => {
+    if (isUnchecked(r)) return r;
+    let error: string | undefined;
+    if (isUnresolvedName(r.package)) {
+      error = 'The name has a variable that was not filled in, or a space';
+    } else if (ranges.has(key(r.ecosystem, r.package, r.version))) {
+      error = 'Version could not be resolved to one release, so findings may be wrong or missing';
+    }
+    return error ? { ...r, check_status: 'unchecked' as const, error } : r;
+  });
 }
 
 /** Composer packages are vendor/name; names such as composer-runtime-api are Composer itself */
@@ -182,11 +193,14 @@ export function findScanGaps(
     uncheckedCount: recomputeSummary(results, reported).unchecked_packages,
     uncheckedPackages: results.filter(isUnchecked),
     incompleteFindings,
+    unreadParts: reported?.unread_parts ?? [],
   };
 }
 
 export function isPartial(gaps: ScanGaps): boolean {
-  return gaps.uncheckedCount > 0 || gaps.incompleteFindings.length > 0;
+  return (
+    gaps.uncheckedCount > 0 || gaps.incompleteFindings.length > 0 || gaps.unreadParts.length > 0
+  );
 }
 
 function capped(lines: string[]): string[] {
@@ -229,6 +243,10 @@ export function describeWarnings(count: number): string {
   return `The API returned ${count} warning${count === 1 ? '' : 's'} about this file, for example about lines it could not read. Anything it skipped is not in these results.`;
 }
 
+export function describeUnread(parts: string[]): string {
+  return `The API does not read some parts of this file: ${parts.join('; ')}`;
+}
+
 /** Text for the warning annotation */
 export function describeGaps(gaps: ScanGaps): string {
   const parts: string[] = [];
@@ -243,6 +261,10 @@ export function describeGaps(gaps: ScanGaps): string {
     parts.push(
       `${gaps.incompleteFindings.length} ${pluralizeVulnerabilities(gaps.incompleteFindings.length)} missing data: ${findings.join('; ')}`
     );
+  }
+
+  if (gaps.unreadParts.length > 0) {
+    parts.push(describeUnread(gaps.unreadParts));
   }
 
   return ['Partial scan.', ...parts].join('\n');

@@ -4,7 +4,12 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { isFileSupported, getFilePriority, getSupportedFileNames } from './file-patterns';
+import {
+  SBOM_FILES,
+  isFileSupported,
+  getFilePriority,
+  getSupportedFileNames,
+} from './file-patterns';
 
 export class FileNotFoundError extends Error {
   constructor(message: string) {
@@ -63,7 +68,8 @@ export async function detectDependencyFile(workspaceDir = '.'): Promise<string> 
   if (foundFiles.length === 0) {
     throw new FileNotFoundError(
       `No supported dependency files found in ${workspaceDir}. ` +
-        `Supported files: ${getSupportedFileNames().join(', ')}`
+        `Supported files: ${getSupportedFileNames().join(', ')}. ` +
+        `To scan an SBOM (${SBOM_FILES.join(', ')}), set file-path.`
     );
   }
 
@@ -95,7 +101,7 @@ export async function validateFile(filePath: string): Promise<void> {
 
   if (!isFileSupported(fileName)) {
     throw new FileNotFoundError(
-      `Unsupported file: ${fileName}. Supported files: ${getSupportedFileNames().join(', ')}`
+      `Unsupported file: ${fileName}. Supported files: ${[...getSupportedFileNames(), ...SBOM_FILES].join(', ')}`
     );
   }
 

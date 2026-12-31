@@ -1,7 +1,7 @@
 /**
  * JSON report generator
  */
-import { ActionInputs, ApiResponse, ScanSummary } from '../api/types';
+import { ActionInputs, ApiResponse, PackageCounts } from '../api/types';
 import { ScanGaps } from '../utils/coverage';
 export interface JsonReport {
     version: string;
@@ -9,7 +9,7 @@ export interface JsonReport {
     scanDurationMs?: number;
     tool: string;
     fileScanned: string;
-    summary: Required<ScanSummary>;
+    summary: PackageCounts;
     partialScan: boolean;
     uncheckedPackages: Array<{
         package: string;
@@ -19,6 +19,7 @@ export interface JsonReport {
         reason?: string;
     }>;
     incompleteFindings: ScanGaps['incompleteFindings'];
+    unreadParts: string[];
     warningCount: number;
     vulnerabilities: Array<{
         id: string;

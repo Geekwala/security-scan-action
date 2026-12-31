@@ -7,7 +7,7 @@ import { ApiResponse, ActionInputs } from '../api/types';
 import { countBySeverity, getVulnerabilitySeverity, meetsThreshold } from '../utils/severity';
 import { pluralizePackages, pluralizeVulnerabilities } from '../utils/format';
 import { recomputeSummary } from '../utils/summary';
-import { findScanGaps, hasGate, isPartial } from '../utils/coverage';
+import { describeUnread, findScanGaps, hasGate, isPartial } from '../utils/coverage';
 
 export type ScanStatus = 'PASS' | 'FAIL' | 'ERROR';
 
@@ -117,7 +117,7 @@ export function checkFailureThresholds(
 
   // A gate that could not be evaluated must not read as passed. Warn-only runs have no gate.
   if (inputs.failOnUnchecked && hasGate(inputs)) {
-    const { uncheckedCount, incompleteFindings } = findScanGaps(
+    const { uncheckedCount, incompleteFindings, unreadParts } = findScanGaps(
       results,
       response.data.summary,
       inputs
@@ -131,6 +131,9 @@ export function checkFailureThresholds(
       reasons.push(
         `${incompleteFindings.length} ${pluralizeVulnerabilities(incompleteFindings.length)} missing data a gate needs (fail-on-unchecked)`
       );
+    }
+    if (unreadParts.length > 0) {
+      reasons.push(`${describeUnread(unreadParts)} (fail-on-unchecked)`);
     }
   }
 

@@ -48,7 +48,10 @@ export interface ScanSummary {
     vulnerable_packages: number;
     safe_packages: number;
     unchecked_packages?: number;
+    /** Set by this action, never by the API: what the API does not read in the scanned file */
+    unread_parts?: string[];
 }
+export type PackageCounts = Required<Omit<ScanSummary, 'unread_parts'>>;
 /** A package as the API read it from the file */
 export interface ScannedDependency {
     ecosystem: string;

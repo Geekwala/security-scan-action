@@ -13,6 +13,8 @@ export interface ScanGaps {
     uncheckedPackages: ScanResult[];
     /** Active findings lacking data that an enabled gate needs */
     incompleteFindings: IncompleteFinding[];
+    /** What the API does not read in the scanned file */
+    unreadParts: string[];
 }
 /**
  * The API looks up a range it could not resolve as written. The database then answers nothing,
@@ -44,6 +46,7 @@ export declare function countWarnings(warnings: unknown): number;
  * so only their number is shown
  */
 export declare function describeWarnings(count: number): string;
+export declare function describeUnread(parts: string[]): string;
 /** Text for the warning annotation */
 export declare function describeGaps(gaps: ScanGaps): string;
 //# sourceMappingURL=coverage.d.ts.map
