@@ -17,6 +17,15 @@ import { generateSarif } from './sarif/index';
 import { generateJsonReport } from './reporter/json-reporter';
 import { generateTableOutput } from './reporter/table-reporter';
 import { pluralizeVulnerabilities } from './utils/format';
+import {
+  findScanGaps,
+  isPartial,
+  describeGaps,
+  countWarnings,
+  describeWarnings,
+  markUnresolvedRanges,
+  redactResults,
+} from './utils/coverage';
 
 /**
  * Main action execution
@@ -32,8 +41,8 @@ async function run(): Promise<void> {
     // Step 2: Detect or validate file
     let filePath: string;
     if (inputs.filePath) {
-      core.info(`Using specified file: ${inputs.filePath}`);
       await validateFile(inputs.filePath);
+      core.info(`Using specified file: ${inputs.filePath}`);
       filePath = inputs.filePath;
     } else {
       core.info('Auto-detecting dependency file...');
@@ -89,8 +98,24 @@ async function run(): Promise<void> {
       core.setOutput('ignored-count', '0');
     }
 
+    // Ranges are matched on the version as written, so URL versions are hidden only afterwards
+    response.data.results = redactResults(
+      markUnresolvedRanges(response.data.results, response.data.dependencies)
+    );
+
     // Step 7: Set action outputs
-    setActionOutputs(response);
+    setActionOutputs(response, inputs);
+
+    const warningCount = countWarnings(response.data.warnings);
+    if (warningCount > 0) {
+      core.warning(describeWarnings(warningCount));
+    }
+
+    // Annotate the run when part of the scan is missing, whether or not it fails the step
+    const gaps = findScanGaps(response.data.results, response.data.summary, inputs);
+    if (isPartial(gaps)) {
+      core.warning(describeGaps(gaps));
+    }
 
     // Step 8: Generate SARIF if requested
     if (inputs.sarifFile) {
@@ -103,21 +128,22 @@ async function run(): Promise<void> {
 
     // Step 9: Generate outputs based on format
     if (inputs.outputFormat.includes('summary')) {
-      await generateSummary(response, fileName);
+      await generateSummary(response, fileName, inputs);
     }
 
     if (inputs.outputFormat.includes('table')) {
-      generateTableOutput(response);
+      generateTableOutput(response, inputs);
     }
 
     if (inputs.outputFormat.includes('json')) {
-      const jsonReport = generateJsonReport(response, fileName, scanDurationMs);
+      const jsonReport = generateJsonReport(response, fileName, scanDurationMs, inputs);
       if (inputs.jsonFile) {
         await fs.mkdir(path.dirname(inputs.jsonFile), { recursive: true });
         await fs.writeFile(inputs.jsonFile, JSON.stringify(jsonReport, null, 2));
         core.info(`JSON report saved to: ${inputs.jsonFile}`);
       } else {
-        core.info(JSON.stringify(jsonReport, null, 2));
+        // Same JSON values, without the ##[ the runner would read as a command
+        core.info(JSON.stringify(jsonReport, null, 2).replace(/##\[/g, '##\\u005b'));
       }
     }
 
@@ -130,12 +156,30 @@ async function run(): Promise<void> {
     if (shouldFail) {
       core.setFailed(reason || 'Vulnerability threshold exceeded');
     } else {
-      core.info(`✅ Scan passed! Status: ${status}`);
+      process.exitCode = 0;
+      core.info(
+        isPartial(gaps)
+          ? `Scan passed with gaps (see the warning above). Status: ${status}`
+          : `✅ Scan passed! Status: ${status}`
+      );
     }
   } catch (error) {
     handleError(error);
   }
 }
 
+// Failed until a scan passes. Node exits 0 when it runs out of work, which can happen in the middle
+// of a scan: a proxy that hangs up while the connection is set up leaves a promise that never settles.
+process.exitCode = 1;
+const reportUnfinished = (): void =>
+  handleError(
+    new Error('The scan stopped before it finished. If this runner uses a proxy, check the proxy.')
+  );
+process.once('beforeExit', reportUnfinished);
+
 // Run the action
-run();
+run().finally(() => {
+  process.off('beforeExit', reportUnfinished);
+  // A connection that is still open must not keep the step running. Output is written out first.
+  setTimeout(() => process.stdout.write('', () => process.exit()), 2000).unref();
+});

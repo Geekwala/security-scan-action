@@ -35,6 +35,26 @@ describe('File Detector Branches', () => {
     });
   });
 
+  // The name is printed to the log, where the runner reads such lines as commands
+  describe('a file name that could act as a workflow command', () => {
+    it.each(['a\n::stop-commands::zz.csproj', 'a##[add-mask]x.csproj'])(
+      'is refused without being repeated: %j',
+      async name => {
+        const file = path.join(TEST_DIR, name);
+        await fs.writeFile(file, '<Project></Project>');
+
+        for (const attempt of [() => detectDependencyFile(TEST_DIR), () => validateFile(file)]) {
+          const error: Error = await (attempt() as Promise<unknown>).then(
+            () => new Error('accepted'),
+            e => e
+          );
+          expect(error.message).toMatch(/file name .* not allowed/i);
+          expect(error.message).not.toMatch(/stop-commands|add-mask/);
+        }
+      }
+    );
+  });
+
   describe('validateFile', () => {
     it('should throw for file that does not exist', async () => {
       const missingPath = path.join(TEST_DIR, 'package.json');

@@ -9,6 +9,7 @@ export declare class GeekWalaApiError extends Error {
     constructor(message: string, statusCode?: number | undefined, type?: string | undefined);
 }
 export declare class GeekWalaClient {
+    private timeoutSeconds;
     private client;
     private retryAttempts;
     constructor(apiToken: string, baseUrl: string, timeoutSeconds: number, retryAttempts: number);

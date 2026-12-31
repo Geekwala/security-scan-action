@@ -58,6 +58,11 @@ export function validateInputs(): ActionInputs {
   const epssThresholdRaw = core.getInput('epss-threshold') || '';
   const epssThreshold = epssThresholdRaw ? parseEpssThreshold(epssThresholdRaw) : undefined;
 
+  const failOnUnchecked = parseBoolean(
+    core.getInput('fail-on-unchecked') || 'true',
+    'fail-on-unchecked'
+  );
+
   const onlyFixed = parseBoolean(core.getInput('only-fixed') || 'false', 'only-fixed');
 
   // SARIF
@@ -116,6 +121,7 @@ export function validateInputs(): ActionInputs {
     failOnHigh,
     severityThreshold,
     failOnKev,
+    failOnUnchecked,
     epssThreshold,
     onlyFixed,
     sarifFile,

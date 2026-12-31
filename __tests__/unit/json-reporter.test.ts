@@ -37,6 +37,7 @@ describe('JSON Report Generator', () => {
       total_packages: 1,
       vulnerable_packages: 0,
       safe_packages: 1,
+      unchecked_packages: 0,
     });
   });
 
@@ -48,6 +49,7 @@ describe('JSON Report Generator', () => {
       total_packages: 2,
       vulnerable_packages: 1,
       safe_packages: 1,
+      unchecked_packages: 0,
     });
 
     const vuln = report.vulnerabilities[0];
@@ -185,6 +187,7 @@ describe('JSON Report Generator', () => {
       total_packages: 0,
       vulnerable_packages: 0,
       safe_packages: 0,
+      unchecked_packages: 0,
     });
   });
 
@@ -335,6 +338,7 @@ describe('JSON Report Generator', () => {
       total_packages: 0,
       vulnerable_packages: 0,
       safe_packages: 0,
+      unchecked_packages: 0,
     });
   });
 

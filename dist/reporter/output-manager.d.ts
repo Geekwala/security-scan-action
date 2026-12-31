@@ -6,7 +6,7 @@ export type ScanStatus = 'PASS' | 'FAIL' | 'ERROR';
 /**
  * Set GitHub Action outputs
  */
-export declare function setActionOutputs(response: ApiResponse): void;
+export declare function setActionOutputs(response: ApiResponse, inputs?: ActionInputs): void;
 /**
  * Check if workflow should fail based on severity thresholds.
  * Collects ALL fail reasons rather than short-circuiting on first match.

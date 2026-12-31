@@ -24,7 +24,12 @@ export class GeekWalaClient {
   private client: AxiosInstance;
   private retryAttempts: number;
 
-  constructor(apiToken: string, baseUrl: string, timeoutSeconds: number, retryAttempts: number) {
+  constructor(
+    apiToken: string,
+    baseUrl: string,
+    private timeoutSeconds: number,
+    retryAttempts: number
+  ) {
     this.client = axios.create({
       baseURL: baseUrl,
       timeout: timeoutSeconds * 1000,
@@ -57,10 +62,15 @@ export class GeekWalaClient {
 
     const scanRequest = async () => {
       try {
-        const response = await this.client.post<ApiResponse>('/api/v1/vulnerability-scan/run', {
-          file_name: fileName,
-          content: content,
-        });
+        const response = await this.client.post<ApiResponse>(
+          '/api/v1/vulnerability-scan/run',
+          {
+            file_name: fileName,
+            content: content,
+          },
+          // The timeout of axios does not cover the wait for a proxy to answer
+          { signal: AbortSignal.timeout(this.timeoutSeconds * 1000) }
+        );
 
         return this.validateResponse(response.data);
       } catch (error) {
@@ -108,8 +118,8 @@ export class GeekWalaClient {
    * Handle API errors and convert to meaningful messages
    */
   private handleError(error: AxiosError): GeekWalaApiError {
-    // Timeout errors (ECONNABORTED from axios)
-    if (error.code === 'ECONNABORTED') {
+    // Timeout errors (ECONNABORTED from axios, ERR_CANCELED from our abort signal)
+    if (error.code === 'ECONNABORTED' || error.code === 'ERR_CANCELED') {
       return new GeekWalaApiError(
         `Request timed out. The scan is taking longer than expected - try increasing timeout-seconds or reducing file size.`,
         undefined,
@@ -152,7 +162,7 @@ export class GeekWalaClient {
         const retryAfter = error.response.headers['retry-after'];
         const waitTime = retryAfter ? `Wait ${retryAfter} seconds` : 'Wait a few minutes';
         const apiError = new GeekWalaApiError(
-          `Rate limit exceeded (50 scans/hour). ${waitTime} and try again.`,
+          `Rate limit exceeded: scan requests are limited per minute (Pro and trial: 30). ${waitTime} and try again.`,
           429,
           'rate_limit_error'
         );

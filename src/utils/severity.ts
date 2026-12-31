@@ -100,3 +100,18 @@ export function countBySeverity(vulnerabilities: Vulnerability[]): SeverityCount
 
   return counts;
 }
+
+export const SEVERITY_ORDER: Record<string, number> = {
+  CRITICAL: 4,
+  HIGH: 3,
+  MEDIUM: 2,
+  LOW: 1,
+  UNKNOWN: 0,
+};
+
+/**
+ * Whether a severity is at or above a gate threshold
+ */
+export function meetsThreshold(severity: string, threshold: string): boolean {
+  return (SEVERITY_ORDER[severity] ?? 0) >= (SEVERITY_ORDER[threshold.toUpperCase()] ?? 0);
+}

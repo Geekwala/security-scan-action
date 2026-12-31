@@ -3,8 +3,10 @@
  */
 
 import * as core from '@actions/core';
-import { ApiResponse, Vulnerability } from '../api/types';
+import { ActionInputs, ApiResponse, Vulnerability } from '../api/types';
+import { findScanGaps, isPartial, gapLines, ScanGaps } from '../utils/coverage';
 import { getVulnerabilitySeverity } from '../utils/severity';
+import { logSafe } from '../utils/format';
 
 /**
  * Sort vulnerabilities by risk: KEV first, then EPSS desc, then CVSS desc
@@ -33,7 +35,7 @@ function sortByRisk(
 /**
  * Generate ASCII table output via core.info()
  */
-export function generateTableOutput(response: ApiResponse): void {
+export function generateTableOutput(response: ApiResponse, inputs?: ActionInputs): void {
   if (!response.success || !response.data) return;
 
   const allVulns: Array<{ vuln: Vulnerability; pkg: string; version: string; ecosystem: string }> =
@@ -43,17 +45,29 @@ export function generateTableOutput(response: ApiResponse): void {
     if (!result.affected || !result.vulnerabilities?.length) continue;
     for (const vuln of result.vulnerabilities) {
       if (vuln._ignored) continue;
+      // Every printed cell comes from the manifest or the API
       allVulns.push({
-        vuln,
-        pkg: result.package,
-        version: result.version,
+        vuln: {
+          ...vuln,
+          id: logSafe(vuln.id),
+          fix_version: vuln.fix_version && logSafe(vuln.fix_version),
+        },
+        pkg: logSafe(result.package),
+        version: logSafe(result.version),
         ecosystem: result.ecosystem,
       });
     }
   }
 
+  const gaps = findScanGaps(response.data.results, response.data.summary, inputs);
+
   if (allVulns.length === 0) {
-    core.info('No active vulnerabilities found.');
+    core.info(
+      gaps.uncheckedCount > 0
+        ? 'No active vulnerabilities found in the checked packages.'
+        : 'No active vulnerabilities found.'
+    );
+    printGaps(gaps);
     return;
   }
 
@@ -95,7 +109,8 @@ export function generateTableOutput(response: ApiResponse): void {
     const severity = getVulnerabilitySeverity(entry.vuln);
     const epss =
       entry.vuln.epss_score != null ? `${(entry.vuln.epss_score * 100).toFixed(1)}%` : '-';
-    const kev = entry.vuln.is_known_exploited ? 'YES' : '-';
+    const known = entry.vuln.is_known_exploited;
+    const kev = known ? 'YES' : known == null ? '?' : '-';
     const fix = entry.vuln.fix_version || '-';
 
     const line =
@@ -116,5 +131,24 @@ export function generateTableOutput(response: ApiResponse): void {
     core.info(line);
   }
 
+  core.info('');
+  printGaps(gaps);
+}
+
+/**
+ * List what the scan could not check below the table
+ */
+function printGaps(gaps: ScanGaps): void {
+  if (!isPartial(gaps)) return;
+
+  const { packages, findings } = gapLines(gaps);
+  if (gaps.uncheckedCount > 0) {
+    core.info(`Not checked (${gaps.uncheckedCount}):`);
+    packages.forEach(line => core.info(`  - ${line}`));
+  }
+  if (findings.length > 0) {
+    core.info(`Missing data (${findings.length}):`);
+    findings.forEach(line => core.info(`  - ${line}`));
+  }
   core.info('');
 }

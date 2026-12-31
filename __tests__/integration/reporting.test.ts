@@ -18,6 +18,7 @@ function makeInputs(overrides: Partial<ActionInputs> = {}): ActionInputs {
     failOnHigh: false,
     severityThreshold: 'none',
     failOnKev: false,
+    failOnUnchecked: true,
     onlyFixed: false,
     outputFormat: ['summary'],
     apiBaseUrl: 'https://geekwala.com',

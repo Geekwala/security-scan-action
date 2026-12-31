@@ -4,24 +4,17 @@
 
 import * as core from '@actions/core';
 import { ApiResponse, ActionInputs } from '../api/types';
-import { countBySeverity, getVulnerabilitySeverity } from '../utils/severity';
-import { pluralizeVulnerabilities } from '../utils/format';
+import { countBySeverity, getVulnerabilitySeverity, meetsThreshold } from '../utils/severity';
+import { pluralizePackages, pluralizeVulnerabilities } from '../utils/format';
 import { recomputeSummary } from '../utils/summary';
+import { findScanGaps, hasGate, isPartial } from '../utils/coverage';
 
 export type ScanStatus = 'PASS' | 'FAIL' | 'ERROR';
-
-const SEVERITY_ORDER: Record<string, number> = {
-  CRITICAL: 4,
-  HIGH: 3,
-  MEDIUM: 2,
-  LOW: 1,
-  UNKNOWN: 0,
-};
 
 /**
  * Set GitHub Action outputs
  */
-export function setActionOutputs(response: ApiResponse): void {
+export function setActionOutputs(response: ApiResponse, inputs?: ActionInputs): void {
   if (!response.success || !response.data) {
     core.setOutput('scan-status', 'ERROR');
     core.setOutput('has-vulnerabilities', 'false');
@@ -31,12 +24,17 @@ export function setActionOutputs(response: ApiResponse): void {
   const { results } = response.data;
 
   // Recompute summary to account for ignored vulnerabilities
-  const correctedSummary = recomputeSummary(results);
+  const correctedSummary = recomputeSummary(results, response.data.summary);
 
   // Summary outputs (corrected for ignores)
   core.setOutput('total-packages', correctedSummary.total_packages.toString());
   core.setOutput('vulnerable-packages', correctedSummary.vulnerable_packages.toString());
   core.setOutput('safe-packages', correctedSummary.safe_packages.toString());
+  core.setOutput('unchecked-packages', correctedSummary.unchecked_packages.toString());
+  core.setOutput(
+    'partial-scan',
+    isPartial(findScanGaps(results, response.data.summary, inputs)).toString()
+  );
 
   // Collect active (non-ignored) vulnerabilities for counts
   const allVulnerabilities = results.flatMap(r => r.vulnerabilities || []);
@@ -84,11 +82,9 @@ export function checkFailureThresholds(
 
   // Check severity threshold
   if (inputs.severityThreshold !== 'none') {
-    const thresholdLevel = SEVERITY_ORDER[inputs.severityThreshold.toUpperCase()] ?? 0;
-    const exceedingVulns = gatedVulns.filter(v => {
-      const severity = getVulnerabilitySeverity(v);
-      return (SEVERITY_ORDER[severity] ?? 0) >= thresholdLevel;
-    });
+    const exceedingVulns = gatedVulns.filter(v =>
+      meetsThreshold(getVulnerabilitySeverity(v), inputs.severityThreshold)
+    );
 
     if (exceedingVulns.length > 0) {
       reasons.push(
@@ -115,6 +111,25 @@ export function checkFailureThresholds(
     if (epssVulns.length > 0) {
       reasons.push(
         `Found ${epssVulns.length} ${pluralizeVulnerabilities(epssVulns.length)} with EPSS score at or above ${inputs.epssThreshold}`
+      );
+    }
+  }
+
+  // A gate that could not be evaluated must not read as passed. Warn-only runs have no gate.
+  if (inputs.failOnUnchecked && hasGate(inputs)) {
+    const { uncheckedCount, incompleteFindings } = findScanGaps(
+      results,
+      response.data.summary,
+      inputs
+    );
+    if (uncheckedCount > 0) {
+      reasons.push(
+        `${uncheckedCount} ${pluralizePackages(uncheckedCount)} could not be checked (fail-on-unchecked)`
+      );
+    }
+    if (incompleteFindings.length > 0) {
+      reasons.push(
+        `${incompleteFindings.length} ${pluralizeVulnerabilities(incompleteFindings.length)} missing data a gate needs (fail-on-unchecked)`
       );
     }
   }

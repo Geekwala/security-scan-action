@@ -32,14 +32,15 @@ jobs:
       - name: Check formatting
         run: npm run format:check
 
-      - name: Run tests with coverage
-        run: npm test -- --coverage
-
       - name: Type check
         run: npx tsc --noEmit
 
+      # Before the tests: entry-point.test.ts runs the built action
       - name: Build action
         run: npm run build
+
+      - name: Run tests with coverage
+        run: npm test -- --coverage
 
       - name: Verify dist is up to date
         run: |

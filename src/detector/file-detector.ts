@@ -69,13 +69,28 @@ export async function detectDependencyFile(workspaceDir = '.'): Promise<string> 
 
   // Sort by priority and return the highest priority file
   foundFiles.sort((a, b) => a.priority - b.priority);
+  assertPrintablePath(foundFiles[0].path);
   return foundFiles[0].path;
+}
+
+/**
+ * Refuse a path the runner could read as a command once it is printed to the log.
+ * A pull request can add a file with any name, so the message does not repeat it.
+ */
+function assertPrintablePath(filePath: string): void {
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]|##\[/.test(filePath)) {
+    throw new FileNotFoundError(
+      'The dependency file name has characters that are not allowed (control characters or "##[")'
+    );
+  }
 }
 
 /**
  * Validate that a file exists and is supported
  */
 export async function validateFile(filePath: string): Promise<void> {
+  assertPrintablePath(filePath);
   const fileName = path.basename(filePath);
 
   if (!isFileSupported(fileName)) {

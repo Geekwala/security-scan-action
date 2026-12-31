@@ -2,9 +2,10 @@
  * JSON report generator
  */
 
-import { ApiResponse } from '../api/types';
+import { ActionInputs, ApiResponse, ScanSummary } from '../api/types';
 import { VERSION } from '../version';
 import { recomputeSummary } from '../utils/summary';
+import { findScanGaps, isPartial, countWarnings, ScanGaps } from '../utils/coverage';
 import { getVulnerabilitySeverity } from '../utils/severity';
 
 export interface JsonReport {
@@ -13,11 +14,17 @@ export interface JsonReport {
   scanDurationMs?: number;
   tool: string;
   fileScanned: string;
-  summary: {
-    total_packages: number;
-    vulnerable_packages: number;
-    safe_packages: number;
-  };
+  summary: Required<ScanSummary>;
+  partialScan: boolean;
+  uncheckedPackages: Array<{
+    package: string;
+    version: string;
+    ecosystem: string;
+    status: string;
+    reason?: string;
+  }>;
+  incompleteFindings: ScanGaps['incompleteFindings'];
+  warningCount: number;
   vulnerabilities: Array<{
     id: string;
     package: string;
@@ -27,7 +34,7 @@ export interface JsonReport {
     summary?: string;
     cvss_score?: number | null;
     epss_score?: number | null;
-    is_known_exploited?: boolean;
+    is_known_exploited?: boolean | null;
     fix_version?: string | null;
     ignored: boolean;
     ignoreReason?: string;
@@ -41,7 +48,8 @@ export interface JsonReport {
 export function generateJsonReport(
   response: ApiResponse,
   fileName: string,
-  scanDurationMs?: number
+  scanDurationMs?: number,
+  inputs?: ActionInputs
 ): JsonReport {
   const vulnerabilities: JsonReport['vulnerabilities'] = [];
   let ignoredCount = 0;
@@ -71,15 +79,25 @@ export function generateJsonReport(
     }
   }
 
+  const gaps = findScanGaps(response.data?.results ?? [], response.data?.summary, inputs);
+
   return {
     version: VERSION,
     generatedAt: new Date().toISOString(),
     ...(scanDurationMs != null ? { scanDurationMs } : {}),
     tool: 'geekwala-security-scan-action',
     fileScanned: fileName,
-    summary: response.data
-      ? recomputeSummary(response.data.results)
-      : { total_packages: 0, vulnerable_packages: 0, safe_packages: 0 },
+    summary: recomputeSummary(response.data?.results ?? [], response.data?.summary),
+    partialScan: isPartial(gaps),
+    uncheckedPackages: gaps.uncheckedPackages.map(r => ({
+      package: r.package,
+      version: r.version,
+      ecosystem: r.ecosystem,
+      status: r.check_status as string,
+      reason: r.error,
+    })),
+    incompleteFindings: gaps.incompleteFindings,
+    warningCount: countWarnings(response.data?.warnings),
     vulnerabilities,
     ignoredCount,
   };

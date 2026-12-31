@@ -18,6 +18,7 @@ function makeInputs(overrides: Partial<ActionInputs> = {}): ActionInputs {
     failOnHigh: false,
     severityThreshold: 'none',
     failOnKev: false,
+    failOnUnchecked: true,
     onlyFixed: false,
     outputFormat: ['summary'],
     apiBaseUrl: 'https://geekwala.com',
@@ -474,6 +475,8 @@ describe('checkFailureThresholds', () => {
       const response = makeResponse([
         makeScanResult([
           makeVuln({
+            // Enriched (KEV flag set) and not a CVE: no EPSS score exists for it
+            is_known_exploited: false,
             epss_score: null,
           }),
         ]),
@@ -490,7 +493,8 @@ describe('checkFailureThresholds', () => {
       const response = makeResponse([
         makeScanResult([
           makeVuln({
-            // epss_score not set (undefined)
+            // Enriched and not a CVE; epss_score not set (undefined)
+            is_known_exploited: false,
           }),
         ]),
       ]);

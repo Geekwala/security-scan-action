@@ -14,7 +14,7 @@ export function handleError(error: unknown): void {
     core.setFailed(error.message);
     core.setOutput('scan-status', 'ERROR');
     core.error(
-      '💡 Tip: The file size limit is 512KB. For large lockfiles, consider scanning the manifest instead.'
+      '💡 Tip: The file size limit is 512KB. For large lockfiles, consider scanning the manifest instead. Version ranges in it can make the scan partial.'
     );
   } else if (error instanceof GeekWalaApiError) {
     core.setFailed(error.message);

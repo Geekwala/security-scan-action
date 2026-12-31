@@ -3,15 +3,26 @@
  */
 
 import * as core from '@actions/core';
-import { ApiResponse } from '../api/types';
+import { ActionInputs, ApiResponse } from '../api/types';
+import {
+  findScanGaps,
+  isPartial,
+  gapLines,
+  countWarnings,
+  describeWarnings,
+} from '../utils/coverage';
 import { countBySeverity, getVulnerabilitySeverity } from '../utils/severity';
 import { recomputeSummary } from '../utils/summary';
-import { pluralizeVulnerabilities } from '../utils/format';
+import { pluralizePackages, pluralizeVulnerabilities } from '../utils/format';
 
 /**
  * Generate GitHub workflow summary
  */
-export async function generateSummary(response: ApiResponse, fileName: string): Promise<void> {
+export async function generateSummary(
+  response: ApiResponse,
+  fileName: string,
+  inputs?: ActionInputs
+): Promise<void> {
   if (!response.success || !response.data) {
     await core.summary
       .addHeading('🛡️ GeekWala Security Scan - Error', 1)
@@ -27,23 +38,48 @@ export async function generateSummary(response: ApiResponse, fileName: string): 
   const activeVulns = allVulnerabilities.filter(v => !v._ignored);
   const ignoredCount = allVulnerabilities.filter(v => v._ignored).length;
   const counts = countBySeverity(activeVulns);
-  const correctedSummary = recomputeSummary(results);
+  const correctedSummary = recomputeSummary(results, response.data.summary);
+  const gaps = findScanGaps(results, response.data.summary, inputs);
 
   // Start summary
   await core.summary.addHeading('🛡️ GeekWala Security Scan Results', 1);
 
   // File scanned
-  core.summary.addRaw(`**File scanned:** \`${fileName}\``).addBreak();
+  core.summary.addRaw(`**File scanned:** \`${escapeHtml(fileName)}\``).addBreak();
 
   // Overall summary (corrected for ignores)
   const hasVulns = correctedSummary.vulnerable_packages > 0;
-  const emoji = hasVulns ? '⚠️' : '✅';
+  const emoji = hasVulns || isPartial(gaps) ? '⚠️' : '✅';
   core.summary
     .addRaw(
       `${emoji} **${correctedSummary.vulnerable_packages}** of **${correctedSummary.total_packages}** packages have known vulnerabilities`
     )
     .addBreak()
     .addBreak();
+
+  if (isPartial(gaps)) {
+    const { packages, findings } = gapLines(gaps);
+    core.summary.addHeading('Partial Scan', 2);
+    if (gaps.uncheckedCount > 0) {
+      core.summary
+        .addRaw(
+          `**${gaps.uncheckedCount}** ${pluralizePackages(gaps.uncheckedCount)} could not be checked (not counted as safe):`
+        )
+        .addBreak();
+      packages.forEach(line => core.summary.addRaw(`- ${escapeHtml(line)}`).addBreak());
+    }
+    if (findings.length > 0) {
+      core.summary.addRaw('Findings missing data a gate needs:').addBreak();
+      findings.forEach(line => core.summary.addRaw(`- ${escapeHtml(line)}`).addBreak());
+    }
+    core.summary.addBreak();
+  }
+
+  const warningCount = countWarnings(response.data.warnings);
+  if (warningCount > 0) {
+    core.summary.addHeading('Scanner Warnings', 2);
+    core.summary.addRaw(describeWarnings(warningCount)).addBreak().addBreak();
+  }
 
   // Severity breakdown table
   core.summary.addHeading('Severity Breakdown', 2);
@@ -71,9 +107,12 @@ export async function generateSummary(response: ApiResponse, fileName: string): 
     for (const result of vulnerableResults) {
       const activeResultVulns = result.vulnerabilities.filter(v => !v._ignored);
       const severityEmoji = getSeverityEmoji(result.severity);
-      core.summary.addHeading(`${severityEmoji} ${result.package}@${result.version}`, 3);
+      core.summary.addHeading(
+        `${severityEmoji} ${escapeHtml(result.package)}@${escapeHtml(result.version)}`,
+        3
+      );
 
-      core.summary.addRaw(`**Ecosystem:** ${result.ecosystem}`).addBreak();
+      core.summary.addRaw(`**Ecosystem:** ${escapeHtml(result.ecosystem)}`).addBreak();
       core.summary.addRaw(`**Vulnerabilities:** ${activeResultVulns.length}`).addBreak();
       core.summary.addBreak();
 
@@ -84,11 +123,12 @@ export async function generateSummary(response: ApiResponse, fileName: string): 
 
         // Hyperlink vuln ID to advisory URL if available
         const ref = vuln.references?.find(r => r.type === 'WEB' || r.type === 'ADVISORY');
-        const vulnLabel = ref ? `[${vuln.id}](${ref.url})` : vuln.id;
+        const id = escapeHtml(vuln.id);
+        const vulnLabel = ref ? `[${id}](${escapeHtml(ref.url)})` : id;
         core.summary.addRaw(`**${vulnEmoji} ${vulnLabel}**`).addBreak();
 
         if (vuln.summary) {
-          core.summary.addRaw(vuln.summary).addBreak();
+          core.summary.addRaw(escapeHtml(vuln.summary)).addBreak();
         }
 
         // Enrichment data
@@ -112,7 +152,9 @@ export async function generateSummary(response: ApiResponse, fileName: string): 
 
         // Fix version remediation guidance
         if (vuln.fix_version) {
-          core.summary.addRaw(`**Fix available:** Upgrade to \`${vuln.fix_version}\``).addBreak();
+          core.summary
+            .addRaw(`**Fix available:** Upgrade to \`${escapeHtml(vuln.fix_version)}\``)
+            .addBreak();
         }
 
         core.summary.addBreak();
@@ -128,7 +170,13 @@ export async function generateSummary(response: ApiResponse, fileName: string): 
         .addBreak();
     }
   } else {
-    core.summary.addRaw('✅ No vulnerabilities detected in scanned packages.').addBreak();
+    core.summary
+      .addRaw(
+        gaps.uncheckedCount > 0
+          ? 'No vulnerabilities detected in the packages that were checked.'
+          : '✅ No vulnerabilities detected in scanned packages.'
+      )
+      .addBreak();
     if (ignoredCount > 0) {
       core.summary
         .addRaw(`*${ignoredCount} ${pluralizeVulnerabilities(ignoredCount)} ignored.*`)
@@ -144,6 +192,13 @@ export async function generateSummary(response: ApiResponse, fileName: string): 
   );
 
   await core.summary.write();
+}
+
+/**
+ * The job summary renders HTML, and these lines carry manifest and API text
+ */
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /**
